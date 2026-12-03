@@ -107,3 +107,25 @@ Verify `.env` is ignored (`git status` should NOT list `.env`).
 - [ ] Student cannot see answer keys before submission or before result release.
 - [ ] Teacher releases result; student views detailed result and downloads individual PDF.
 - [ ] Test History, Performance Analytics charts (Recharts), PDF reports, and Excel exports reflect real database records.
+- [ ] PWA installs cleanly in Chrome on Android and Desktop, launches in `standalone` display mode, and serves `/offline.html` when offline without caching Supabase data.
+
+---
+
+## 6. PWA Installation & Future Capacitor Android Packaging
+
+### Installing the PWA (Android & Desktop Chrome)
+1. Open the deployed HTTPS Vercel URL in **Chrome** (Android or Desktop).
+2. Click the **Install App** button in the top navigation bar (or Chrome's **Install app / Add to Home screen** menu).
+3. The app launches in **standalone** mode using custom icons from `public/icons/` and shares the exact same Supabase authentication and database.
+4. `public/sw.js` caches only static frontend assets and `public/offline.html`; Supabase REST, Auth, Storage, answer keys, and student submissions are never cached in browser Cache Storage.
+
+### Future Capacitor Android Packaging (Ready Out-of-the-Box)
+The codebase already separates web service-worker registration (`isCapacitorNative()` check in `src/lib/pwa.ts`) and includes Android safe-area CSS (`viewport-fit=cover`, `env(safe-area-inset-*)`). When you decide to wrap `dist/` with Capacitor later:
+```bash
+npm install @capacitor/core @capacitor/cli @capacitor/android
+npx cap init TestForge com.testforge.app --web-dir dist
+npm run build
+npx cap add android
+npx cap sync android
+npx cap open android
+```

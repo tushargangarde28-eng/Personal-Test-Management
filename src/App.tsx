@@ -22,6 +22,7 @@ import { SettingsPage } from './pages/teacher/SettingsPage';
 
 import { StudentDashboardPage } from './pages/student/StudentDashboardPage';
 import { ExamPortalPage } from './pages/student/ExamPortalPage';
+import { StudentResultsListPage } from './pages/student/StudentResultsListPage';
 import { StudentResultDetailPage } from './pages/student/StudentResultDetailPage';
 import { StudentHistoryPage } from './pages/student/StudentHistoryPage';
 import { StudentSettingsPage } from './pages/student/StudentSettingsPage';
@@ -191,6 +192,16 @@ export function App() {
                 element={
                   <ProtectedRoute allowedRole="student">
                     <ExamPortalPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/student/results"
+                element={
+                  <ProtectedRoute allowedRole="student">
+                    <DashboardLayout>
+                      <StudentResultsListPage />
+                    </DashboardLayout>
                   </ProtectedRoute>
                 }
               />

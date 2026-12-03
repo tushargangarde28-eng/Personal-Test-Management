@@ -4,6 +4,7 @@ import { GraduationCap, Lock, Mail, AlertCircle, ShieldCheck, Sun, Moon } from '
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
+import { InstallAppButton } from '../../components/common/InstallAppButton';
 
 export function LoginPage() {
   const { session, profile, loading, isConfigured, authError, signIn } = useAuth();
@@ -41,14 +42,17 @@ export function LoginPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col justify-center items-center p-4 relative">
-      <button
-        type="button"
-        onClick={toggleTheme}
-        className="absolute top-4 right-4 rounded-xl p-2.5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-        aria-label="Toggle theme"
-      >
-        {resolvedTheme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-      </button>
+      <div className="absolute top-4 right-4 flex items-center gap-2">
+        <InstallAppButton />
+        <button
+          type="button"
+          onClick={toggleTheme}
+          className="rounded-xl p-2.5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+          aria-label="Toggle theme"
+        >
+          {resolvedTheme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+        </button>
+      </div>
 
       <div className="w-full max-w-md space-y-6">
         <div className="text-center">

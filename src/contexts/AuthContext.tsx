@@ -138,6 +138,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOut = async () => {
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const k = sessionStorage.key(i);
+      if (k && k.startsWith('exam_queue_')) {
+        sessionStorage.removeItem(k);
+      }
+    }
     if (isSupabaseConfigured) {
       await supabase.auth.signOut();
     }

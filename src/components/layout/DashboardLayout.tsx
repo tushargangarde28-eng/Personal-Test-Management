@@ -19,10 +19,13 @@ import {
   Moon,
   GraduationCap,
   Database,
+  Award,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { NotificationBell } from './NotificationBell';
+import { InstallAppButton } from '../common/InstallAppButton';
+import { NetworkStatusBanner } from '../common/NetworkStatusBanner';
 
 interface NavItem {
   label: string;
@@ -48,6 +51,7 @@ const TEACHER_NAV: NavItem[] = [
 
 const STUDENT_NAV: NavItem[] = [
   { label: 'Dashboard', to: '/student', icon: LayoutDashboard, end: true },
+  { label: 'My Results', to: '/student/results', icon: Award, end: true },
   { label: 'Test History', to: '/student/history', icon: History },
   { label: 'Settings', to: '/student/settings', icon: Settings },
 ];
@@ -143,6 +147,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+        <NetworkStatusBanner />
         {/* Top Navigation */}
         <header className="sticky top-0 z-20 h-16 border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
@@ -162,6 +167,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            <InstallAppButton compact />
             <button
               type="button"
               onClick={toggleTheme}

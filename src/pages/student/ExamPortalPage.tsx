@@ -17,7 +17,7 @@ import { supabase } from '../../lib/supabase';
 import { useToast } from '../../contexts/ToastContext';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
-import { formatCountdown } from '../../lib/date';
+import { formatCountdown, formatDateTimeIST, formatDurationSeconds } from '../../lib/date';
 import type {
   AssignmentRecord,
   AttemptAnswerRecord,
@@ -49,16 +49,31 @@ export function ExamPortalPage() {
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [pendingServerConfirm, setPendingServerConfirm] = useState(false);
   const [submittedAttempt, setSubmittedAttempt] = useState<AttemptRecord | null>(null);
 
   const clockOffsetMsRef = useRef(0);
   const autoSubmittedRef = useRef(false);
   const debounceTimersRef = useRef<Record<string, number>>({});
+  const dirtyQuestionsRef = useRef<Set<string>>(new Set());
+  const latestAnswersRef = useRef<Record<string, string>>({});
+  const latestFlaggedRef = useRef<Record<string, boolean>>({});
+  const pendingSubmissionRef = useRef<{ isAuto: boolean } | null>(null);
   const pendingOfflineQueueRef = useRef<Record<string, { answer: string; marked: boolean }>>({});
 
   const persistAnswerToServer = useCallback(
-    async (attemptId: string, questionId: string, answer: string, marked: boolean) => {
+    async (attemptId: string, questionId: string, answer: string, marked: boolean): Promise<boolean> => {
       setSaveState('saving');
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        pendingOfflineQueueRef.current[questionId] = { answer, marked };
+        sessionStorage.setItem(
+          `exam_queue_${attemptId}`,
+          JSON.stringify(pendingOfflineQueueRef.current)
+        );
+        setSaveState('offline');
+        return false;
+      }
+
       const { error: rpcErr } = await supabase.rpc('save_student_answer', {
         p_attempt_id: attemptId,
         p_question_id: questionId,
@@ -73,27 +88,32 @@ export function ExamPortalPage() {
           JSON.stringify(pendingOfflineQueueRef.current)
         );
         setSaveState('offline');
-        return;
+        return false;
       }
 
       delete pendingOfflineQueueRef.current[questionId];
+      dirtyQuestionsRef.current.delete(questionId);
       sessionStorage.setItem(
         `exam_queue_${attemptId}`,
         JSON.stringify(pendingOfflineQueueRef.current)
       );
       setSaveState('saved');
+      return true;
     },
     []
   );
 
   // Flush any queued offline answers when connection comes back
   const flushOfflineQueue = useCallback(
-    async (attemptId: string) => {
+    async (attemptId: string): Promise<boolean> => {
       const entries = Object.entries(pendingOfflineQueueRef.current);
-      if (entries.length === 0) return;
+      if (entries.length === 0) return true;
+      let allSynced = true;
       for (const [qId, item] of entries) {
-        await persistAnswerToServer(attemptId, qId, item.answer, item.marked);
+        const ok = await persistAnswerToServer(attemptId, qId, item.answer, item.marked);
+        if (!ok) allSynced = false;
       }
+      return allSynced;
     },
     [persistAnswerToServer]
   );
@@ -204,6 +224,8 @@ export function ExamPortalPage() {
       setAssignment(assignData as AssignmentRecord & { tests: TestRecord });
       setAttempt(att);
       setQuestions(typedQuestions);
+      latestAnswersRef.current = initialAnswers;
+      latestFlaggedRef.current = initialFlagged;
       setAnswers(initialAnswers);
       setFlagged(initialFlagged);
       setLoading(false);
@@ -219,25 +241,35 @@ export function ExamPortalPage() {
     };
   }, [assignmentId, flushOfflineQueue]);
 
-  // Listen for reconnect events
-  useEffect(() => {
-    if (!attempt) return;
-    const onOnline = () => {
-      flushOfflineQueue(attempt.id);
-    };
-    window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
-  }, [attempt, flushOfflineQueue]);
-
   const submitAttempt = useCallback(
     async (isAuto: boolean) => {
       if (!attempt || submitting || submittedAttempt) return;
       setSubmitting(true);
       setConfirmSubmitOpen(false);
+      pendingSubmissionRef.current = { isAuto };
 
-      // Flush pending debounced timers immediately before submit
+      // Flush pending debounced edits into server before submission
       Object.values(debounceTimersRef.current).forEach((t) => window.clearTimeout(t));
-      await flushOfflineQueue(attempt.id);
+      for (const qId of Array.from(dirtyQuestionsRef.current)) {
+        await persistAnswerToServer(
+          attempt.id,
+          qId,
+          latestAnswersRef.current[qId] ?? '',
+          Boolean(latestFlaggedRef.current[qId])
+        );
+      }
+
+      const synced = await flushOfflineQueue(attempt.id);
+      if (!synced || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        setSubmitting(false);
+        setPendingServerConfirm(true);
+        showToast(
+          'Waiting for connection',
+          'Submission requires server confirmation and will automatically complete when online.',
+          'info'
+        );
+        return;
+      }
 
       const { data, error: subErr } = await supabase.rpc('submit_exam_attempt', {
         p_attempt_id: attempt.id,
@@ -247,20 +279,36 @@ export function ExamPortalPage() {
       setSubmitting(false);
 
       if (subErr) {
-        showToast('Submission error', subErr.message, 'error');
+        setPendingServerConfirm(true);
+        showToast('Submission awaiting server confirmation', subErr.message, 'error');
         return;
       }
 
+      pendingSubmissionRef.current = null;
+      setPendingServerConfirm(false);
       sessionStorage.removeItem(`exam_queue_${attempt.id}`);
       setSubmittedAttempt(data as AttemptRecord);
       showToast(
         isAuto ? 'Time expired — Exam Auto-Submitted' : 'Examination Submitted',
-        'Your answers have been securely recorded.',
+        'Your answers have been securely recorded by the server.',
         'success'
       );
     },
-    [attempt, submitting, submittedAttempt, flushOfflineQueue, showToast]
+    [attempt, submitting, submittedAttempt, persistAnswerToServer, flushOfflineQueue, showToast]
   );
+
+  // Listen for reconnect events to sync queued answers and complete pending submission
+  useEffect(() => {
+    if (!attempt) return;
+    const onOnline = async () => {
+      const allSynced = await flushOfflineQueue(attempt.id);
+      if (allSynced && pendingSubmissionRef.current) {
+        submitAttempt(pendingSubmissionRef.current.isAuto);
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [attempt, flushOfflineQueue, submitAttempt]);
 
   // Server-authoritative countdown ticker
   useEffect(() => {
@@ -285,8 +333,10 @@ export function ExamPortalPage() {
 
   const handleAnswerChange = (questionId: string, value: string, immediate = false) => {
     if (!attempt || submittedAttempt) return;
+    latestAnswersRef.current[questionId] = value;
+    dirtyQuestionsRef.current.add(questionId);
     setAnswers((prev) => ({ ...prev, [questionId]: value }));
-    const isMarked = Boolean(flagged[questionId]);
+    const isMarked = Boolean(latestFlaggedRef.current[questionId]);
 
     if (debounceTimersRef.current[questionId]) {
       window.clearTimeout(debounceTimersRef.current[questionId]);
@@ -305,8 +355,10 @@ export function ExamPortalPage() {
   const handleToggleFlag = (questionId: string) => {
     if (!attempt || submittedAttempt) return;
     const nextMarked = !flagged[questionId];
+    latestFlaggedRef.current[questionId] = nextMarked;
+    dirtyQuestionsRef.current.add(questionId);
     setFlagged((prev) => ({ ...prev, [questionId]: nextMarked }));
-    persistAnswerToServer(attempt.id, questionId, answers[questionId] ?? '', nextMarked);
+    persistAnswerToServer(attempt.id, questionId, latestAnswersRef.current[questionId] ?? '', nextMarked);
   };
 
   if (loading) {
@@ -346,22 +398,25 @@ export function ExamPortalPage() {
             </p>
           </div>
 
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-4 text-left space-y-2 text-xs text-slate-600 dark:text-slate-300">
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-4 text-left space-y-2.5 text-xs text-slate-600 dark:text-slate-300">
             <div className="flex justify-between">
-              <span>Status</span>
-              <span className="font-semibold capitalize">
-                {submittedAttempt.status.replace(/_/g, ' ')}
+              <span>Submission Status</span>
+              <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                Submitted — Pending Release
               </span>
             </div>
             <div className="flex justify-between">
-              <span>Objective Auto-Evaluated</span>
+              <span>Submitted At (IST)</span>
+              <span className="font-semibold">{formatDateTimeIST(submittedAttempt.submitted_at)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Time Taken</span>
               <span className="font-semibold">
-                {submittedAttempt.correct_count} correct • {submittedAttempt.incorrect_count} incorrect •{' '}
-                {submittedAttempt.unanswered_count} unanswered
+                {formatDurationSeconds(submittedAttempt.time_taken_seconds)}
               </span>
             </div>
-            <p className="text-[11px] text-slate-500 pt-1">
-              Final score and answer feedback will appear on your dashboard once your teacher releases the result.
+            <p className="text-[11px] text-slate-500 pt-1 border-t border-slate-200 dark:border-slate-800">
+              Your answers are locked and saved securely. Your detailed scorecard, marks, and teacher feedback will appear once your teacher releases the result.
             </p>
           </div>
 
@@ -573,6 +628,24 @@ export function ExamPortalPage() {
       </header>
 
       {/* Main Exam Body */}
+      {pendingServerConfirm && (
+        <div className="bg-amber-50 dark:bg-amber-950/60 border-b border-amber-300 dark:border-amber-800 px-4 py-3">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
+            <span className="flex items-center gap-2 font-medium">
+              <WifiOff className="h-4 w-4 shrink-0" />
+              Submission not yet confirmed by server. Your saved answers are queued securely and will submit automatically once reconnected.
+            </span>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => submitAttempt(Boolean(pendingSubmissionRef.current?.isAuto))}
+              className="rounded-lg bg-amber-600 hover:bg-amber-700 px-3 py-1.5 font-semibold text-white disabled:opacity-50"
+            >
+              {submitting ? 'Confirming...' : 'Retry Server Submission'}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
         {/* Questions Area */}
         <div className="lg:col-span-3 space-y-5">
